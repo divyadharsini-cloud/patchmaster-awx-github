@@ -1,7 +1,7 @@
 
 ---
 - name: Deploy or Upgrade PatchMaster Linux Agent v2.3
-  hosts: DPDYPH1FCOR0278
+  hosts: old, new
   become: true
   gather_facts: true
 
