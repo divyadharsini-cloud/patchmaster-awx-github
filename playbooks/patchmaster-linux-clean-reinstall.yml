@@ -1,10 +1,9 @@
 
 ---
-- name: Install or Repair PatchMaster Linux Agent v2.3.0
+- name: Clean Install and Fresh Enroll PatchMaster Linux Agent
   hosts: DPDYPH1FCOR0665
   become: true
   gather_facts: true
-  serial: 5
 
   vars:
     api_url: "http://172.17.6.142:5000"
@@ -21,40 +20,66 @@
 
   tasks:
 
-    # --------------------------------------------------
-    # 1. Validate operating system and source binary
-    # --------------------------------------------------
-
     - name: Validate Linux operating system
       ansible.builtin.assert:
         that:
           - ansible_system == "Linux"
-        fail_msg: "This playbook supports Linux endpoints only."
-
-    - name: Check PatchMaster v2.3.0 source binary
-      ansible.builtin.stat:
-        path: "{{ source_binary }}"
-      delegate_to: localhost
-      become: false
-      register: source_binary_check
-
-    - name: Validate source binary
-      ansible.builtin.assert:
-        that:
-          - source_binary_check.stat.exists
-          - source_binary_check.stat.isreg
-        fail_msg: "PatchMaster v2.3.0 binary not found at {{ source_binary }}"
 
     - name: Validate bootstrap token
       ansible.builtin.assert:
         that:
           - bootstrap_token | length > 0
-        fail_msg: "Provide patchmaster_bootstrap_token through AWX. Do not put the token directly in this playbook."
+        fail_msg: "Configure patchmaster_bootstrap_token in AWX."
 
-    # --------------------------------------------------
-    # 2. Create required directories
-    # --------------------------------------------------
+    - name: Check source binary
+      ansible.builtin.stat:
+        path: "{{ source_binary }}"
+      delegate_to: localhost
+      become: false
+      register: binary_check
 
+    - name: Validate source binary
+      ansible.builtin.assert:
+        that:
+          - binary_check.stat.exists
+          - binary_check.stat.isreg
+
+    # Stop old agent
+    - name: Stop existing agent
+      ansible.builtin.systemd:
+        name: endpoint-agent
+        state: stopped
+      failed_when: false
+
+    - name: Disable existing agent
+      ansible.builtin.systemd:
+        name: endpoint-agent
+        enabled: false
+      failed_when: false
+
+    - name: Stop any remaining agent process
+      ansible.builtin.shell: |
+        pkill -x endpoint-agent || true
+      changed_when: false
+
+    # Remove old installation and enrollment identity
+    - name: Remove old PatchMaster installation
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ agent_binary }}"
+        - "/etc/endpoint-agent"
+        - "/var/lib/endpoint-agent"
+        - "/var/log/endpoint-agent"
+        - "{{ agent_service }}"
+        - "/etc/systemd/system/endpoint-agent.service.d"
+
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    # Create clean directories
     - name: Create PatchMaster directories
       ansible.builtin.file:
         path: "{{ item.path }}"
@@ -68,21 +93,8 @@
         - { path: "/var/lib/endpoint-agent", mode: "0700" }
         - { path: "/var/log/endpoint-agent", mode: "0750" }
 
-    # --------------------------------------------------
-    # 3. Stop existing service before updating binary
-    # --------------------------------------------------
-
-    - name: Stop existing PatchMaster service
-      ansible.builtin.systemd:
-        name: endpoint-agent
-        state: stopped
-      failed_when: false
-
-    # --------------------------------------------------
-    # 4. Install v2.3.0 binary
-    # --------------------------------------------------
-
-    - name: Install PatchMaster Agent v2.3.0
+    # Install fresh binary
+    - name: Install PatchMaster v2.3.0
       ansible.builtin.copy:
         src: "{{ source_binary }}"
         dest: "{{ agent_binary }}"
@@ -90,12 +102,8 @@
         group: root
         mode: "0755"
 
-    # --------------------------------------------------
-    # 5. Configure agent
-    # IMPORTANT: state_file fixes the empty path error
-    # --------------------------------------------------
-
-    - name: Create PatchMaster agent configuration
+    # Create fresh configuration
+    - name: Configure PatchMaster agent
       ansible.builtin.copy:
         dest: "{{ agent_config }}"
         owner: root
@@ -112,11 +120,8 @@
             "state_file": "{{ agent_state }}"
           }
 
-    # --------------------------------------------------
-    # 6. Configure bootstrap environment
-    # --------------------------------------------------
-
-    - name: Configure PatchMaster bootstrap environment
+    # Configure new bootstrap token
+    - name: Configure fresh bootstrap token
       ansible.builtin.copy:
         dest: "{{ agent_env }}"
         owner: root
@@ -126,10 +131,7 @@
           PATCHMASTER_BOOTSTRAP_TOKEN={{ bootstrap_token }}
       no_log: true
 
-    # --------------------------------------------------
-    # 7. Create systemd service
-    # --------------------------------------------------
-
+    # Create systemd service
     - name: Create PatchMaster systemd service
       ansible.builtin.copy:
         dest: "{{ agent_service }}"
@@ -153,11 +155,7 @@
           [Install]
           WantedBy=multi-user.target
 
-    # --------------------------------------------------
-    # 8. Reload systemd and enable service
-    # --------------------------------------------------
-
-    - name: Reload systemd daemon
+    - name: Reload systemd
       ansible.builtin.systemd:
         daemon_reload: true
 
@@ -166,33 +164,26 @@
         name: endpoint-agent
         enabled: true
 
-    # --------------------------------------------------
-    # 9. Start PatchMaster agent
-    # --------------------------------------------------
-
     - name: Reset failed service state
       ansible.builtin.command:
         cmd: systemctl reset-failed endpoint-agent
       changed_when: false
       failed_when: false
 
+    # Start fresh enrollment
     - name: Start PatchMaster agent
       ansible.builtin.systemd:
         name: endpoint-agent
         state: started
 
-    # --------------------------------------------------
-    # 10. Wait for agent enrollment
-    # Supports endpoint_token and token schemas
-    # --------------------------------------------------
-
-    - name: Wait for PatchMaster enrollment
+    # Verify fresh enrollment
+    - name: Wait for new endpoint enrollment
       ansible.builtin.shell: |
         python3 - <<'PY'
         import json
-        path = "{{ agent_state }}"
+        p = "{{ agent_state }}"
         try:
-            with open(path) as f:
+            with open(p) as f:
                 data = json.load(f)
             token = data.get("endpoint_token") or data.get("token") or ""
             print("ENROLLED" if isinstance(token, str) and token.strip() else "NOT_ENROLLED")
@@ -205,39 +196,27 @@
       delay: 5
       until: enrollment_check.stdout | trim == "ENROLLED"
 
-    # --------------------------------------------------
-    # 11. Verify service status
-    # --------------------------------------------------
-
-    - name: Verify PatchMaster service is active
+    - name: Verify agent service
       ansible.builtin.command:
         cmd: systemctl is-active endpoint-agent
-      register: agent_service_status
+      register: service_status
       changed_when: false
       retries: 6
       delay: 5
-      until: agent_service_status.stdout | trim == "active"
+      until: service_status.stdout | trim == "active"
 
-    # --------------------------------------------------
-    # 12. Read installed agent version
-    # --------------------------------------------------
-
-    - name: Get PatchMaster agent version
+    - name: Get agent version
       ansible.builtin.command:
         cmd: "{{ agent_binary }} -version"
       register: agent_version
       changed_when: false
 
-    # --------------------------------------------------
-    # 13. Final result
-    # --------------------------------------------------
-
-    - name: Display PatchMaster installation result
+    - name: Display fresh enrollment result
       ansible.builtin.debug:
         msg:
           - "Hostname: {{ inventory_hostname }}"
-          - "Agent Version: {{ agent_version.stdout }}"
-          - "Service Status: {{ agent_service_status.stdout }}"
-          - "Enrollment Status: {{ enrollment_check.stdout }}"
-          - "State File: {{ agent_state }}"
+          - "Agent: {{ agent_version.stdout }}"
+          - "Service: {{ service_status.stdout }}"
+          - "Fresh enrollment: {{ enrollment_check.stdout }}"
+          - "State file: {{ agent_state }}"
           - "Installation: SUCCESS"
