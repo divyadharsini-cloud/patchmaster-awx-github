@@ -4,7 +4,6 @@
   hosts: old, new
   become: true
   gather_facts: true
-  serial: 1
 
   vars:
     patchmaster_stage_dir: /tmp/patchmaster-agent-stage
