@@ -1,0 +1,347 @@
+---
+- name: PatchMaster Linux - Complete Clean Reinstall and Fresh Enrollment
+  hosts: new, old
+  become: true
+  gather_facts: true
+  serial: 5
+  any_errors_fatal: false
+
+  vars:
+    agent_name: endpoint-agent
+    agent_binary: /usr/local/bin/endpoint-agent
+    agent_config_dir: /etc/endpoint-agent
+    agent_config: /etc/endpoint-agent/config.json
+    agent_state_dir: /var/lib/endpoint-agent
+    agent_log_dir: /var/log/endpoint-agent
+    agent_env: /etc/endpoint-agent/agent.env
+    agent_service: endpoint-agent
+
+    api_url: "http://172.17.6.142:5000"
+
+    package_dir: "{{ playbook_dir }}/../files/patchmaster-agent/linux-v2"
+    source_binary: "{{ package_dir }}/endpoint-agent-v2.3-standard-linux-amd64"
+
+    bootstrap_token: "{{ patchmaster_bootstrap_token | default('') }}"
+
+    backup_dir: /var/backups/patchmaster-clean-reinstall
+
+  tasks:
+
+    # -------------------------------------------------------
+    # 1. VALIDATE INPUTS
+    # -------------------------------------------------------
+
+    - name: Validate Linux operating system
+      ansible.builtin.assert:
+        that:
+          - ansible_system == "Linux"
+        fail_msg: "This playbook supports Linux endpoints only."
+
+    - name: Validate bootstrap token
+      ansible.builtin.assert:
+        that:
+          - bootstrap_token | length > 0
+        fail_msg: "AWX variable patchmaster_bootstrap_token is required."
+
+    - name: Validate source binary exists on AWX controller
+      ansible.builtin.stat:
+        path: "{{ source_binary }}"
+      delegate_to: localhost
+      become: false
+      register: source_binary_check
+
+    - name: Stop if source binary is missing
+      ansible.builtin.assert:
+        that:
+          - source_binary_check.stat.exists
+          - source_binary_check.stat.isreg
+        fail_msg: "PatchMaster v2.3.0 Linux binary was not found."
+
+    # -------------------------------------------------------
+    # 2. CREATE BACKUP
+    # -------------------------------------------------------
+
+    - name: Create backup directory
+      ansible.builtin.file:
+        path: "{{ backup_dir }}/{{ inventory_hostname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Check existing installation paths
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ agent_binary }}"
+        - "{{ agent_config_dir }}"
+        - "{{ agent_state_dir }}"
+        - "{{ agent_log_dir }}"
+        - "/etc/systemd/system/endpoint-agent.service"
+        - "/etc/systemd/system/endpoint-agent.service.d"
+      register: old_paths
+
+    - name: Back up existing installation files
+      ansible.builtin.command:
+        argv:
+          - tar
+          - --ignore-failed-read
+          - -czpf
+          - "{{ backup_dir }}/{{ inventory_hostname }}/old-agent-backup.tar.gz"
+          - "{{ agent_binary }}"
+          - "{{ agent_config_dir }}"
+          - "{{ agent_state_dir }}"
+          - "{{ agent_log_dir }}"
+          - /etc/systemd/system/endpoint-agent.service
+          - /etc/systemd/system/endpoint-agent.service.d
+      when: old_paths.results | selectattr('stat.exists') | list | length > 0
+      changed_when: true
+
+    - name: Secure backup archive
+      ansible.builtin.file:
+        path: "{{ backup_dir }}/{{ inventory_hostname }}/old-agent-backup.tar.gz"
+        owner: root
+        group: root
+        mode: "0600"
+      when: old_paths.results | selectattr('stat.exists') | list | length > 0
+
+    # -------------------------------------------------------
+    # 3. STOP OLD AGENT
+    # -------------------------------------------------------
+
+    - name: Stop old PatchMaster service
+      ansible.builtin.systemd:
+        name: "{{ agent_service }}"
+        state: stopped
+      failed_when: false
+
+    - name: Disable old PatchMaster service
+      ansible.builtin.systemd:
+        name: "{{ agent_service }}"
+        enabled: false
+      failed_when: false
+
+    - name: Stop any remaining old agent process
+      ansible.builtin.shell: |
+        pkill -x endpoint-agent || true
+      changed_when: false
+
+    # -------------------------------------------------------
+    # 4. REMOVE OLD INSTALLATION
+    # -------------------------------------------------------
+
+    - name: Remove old agent binary, configuration, state and logs
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ agent_binary }}"
+        - "{{ agent_config_dir }}"
+        - "{{ agent_state_dir }}"
+        - "{{ agent_log_dir }}"
+        - /etc/systemd/system/endpoint-agent.service
+        - /etc/systemd/system/endpoint-agent.service.d
+
+    - name: Reload systemd after removal
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Reset old systemd failure state
+      ansible.builtin.command:
+        cmd: systemctl reset-failed endpoint-agent
+      changed_when: false
+      failed_when: false
+
+    # -------------------------------------------------------
+    # 5. CREATE NEW DIRECTORIES
+    # -------------------------------------------------------
+
+    - name: Create fresh PatchMaster directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /usr/local/bin
+        - "{{ agent_config_dir }}"
+        - "{{ agent_state_dir }}"
+        - "{{ agent_log_dir }}"
+
+    # -------------------------------------------------------
+    # 6. INSTALL NEW BINARY
+    # -------------------------------------------------------
+
+    - name: Copy new PatchMaster v2.3.0 binary
+      ansible.builtin.copy:
+        src: "{{ source_binary }}"
+        dest: "{{ agent_binary }}"
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Verify installed binary
+      ansible.builtin.command:
+        cmd: "{{ agent_binary }} -version"
+      register: installed_version
+      changed_when: false
+
+    - name: Display installed version
+      ansible.builtin.debug:
+        var: installed_version.stdout
+
+    # -------------------------------------------------------
+    # 7. CREATE FRESH CONFIGURATION
+    # -------------------------------------------------------
+
+    - name: Create fresh agent configuration
+      ansible.builtin.copy:
+        dest: "{{ agent_config }}"
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          {
+            "api_base_url": "{{ api_url }}",
+            "poll_interval_seconds": 30,
+            "heartbeat_interval_seconds": 60,
+            "inventory_interval_seconds": 3600,
+            "token_env": "ENDPOINT_AGENT_TOKEN",
+            "bootstrap_token_env": "PATCHMASTER_BOOTSTRAP_TOKEN"
+          }
+
+    - name: Create fresh bootstrap environment file
+      ansible.builtin.copy:
+        dest: "{{ agent_env }}"
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          PATCHMASTER_BOOTSTRAP_TOKEN={{ bootstrap_token }}
+      no_log: true
+
+    # -------------------------------------------------------
+    # 8. CREATE SYSTEMD SERVICE
+    # -------------------------------------------------------
+
+    - name: Install fresh PatchMaster systemd service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/endpoint-agent.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=PatchMaster Endpoint Agent
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=simple
+          User=root
+          ExecStart=/usr/local/bin/endpoint-agent -config /etc/endpoint-agent/config.json
+          EnvironmentFile=-/etc/endpoint-agent/agent.env
+          Restart=always
+          RestartSec=10
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    # -------------------------------------------------------
+    # 9. START AND ENABLE AGENT
+    # -------------------------------------------------------
+
+    - name: Enable and start PatchMaster
+      ansible.builtin.systemd:
+        name: "{{ agent_service }}"
+        enabled: true
+        state: started
+
+    - name: Wait for service to become active
+      ansible.builtin.command:
+        cmd: systemctl is-active endpoint-agent
+      register: service_status
+      retries: 6
+      delay: 5
+      until: service_status.stdout | default('') == "active"
+      changed_when: false
+      failed_when: false
+
+    # -------------------------------------------------------
+    # 10. VERIFY FRESH ENROLLMENT
+    # -------------------------------------------------------
+
+    - name: Wait for new endpoint token
+      ansible.builtin.shell: |
+        python3 -c '
+        import json
+        p="{{ agent_state_dir }}/state.json"
+        try:
+            d=json.load(open(p))
+            t=d.get("token", "")
+            print("ENROLLED" if isinstance(t,str) and t.strip() else "WAITING")
+        except Exception:
+            print("WAITING")
+        '
+      register: enrollment_status
+      retries: 12
+      delay: 10
+      until: enrollment_status.stdout | trim == "ENROLLED"
+      changed_when: false
+      failed_when: false
+
+    # -------------------------------------------------------
+    # 11. COLLECT DIAGNOSTICS
+    # -------------------------------------------------------
+
+    - name: Collect agent service status
+      ansible.builtin.command:
+        cmd: systemctl status endpoint-agent --no-pager -l
+      register: final_service_status
+      changed_when: false
+      failed_when: false
+
+    - name: Collect recent PatchMaster logs
+      ansible.builtin.command:
+        cmd: journalctl -u endpoint-agent -n 50 --no-pager
+      register: final_agent_logs
+      changed_when: false
+      failed_when: false
+
+    - name: Read installed agent version
+      ansible.builtin.command:
+        cmd: "{{ agent_binary }} -version"
+      register: final_version
+      changed_when: false
+      failed_when: false
+
+    # -------------------------------------------------------
+    # 12. FINAL REPORT
+    # -------------------------------------------------------
+
+    - name: Display deployment report
+      ansible.builtin.debug:
+        msg:
+          - "=========================================="
+          - "PATCHMASTER CLEAN REINSTALL REPORT"
+          - "=========================================="
+          - "Host: {{ inventory_hostname }}"
+          - "Version: {{ final_version.stdout | default('Unknown') }}"
+          - "Service: {{ service_status.stdout | default('Unknown') }}"
+          - "Enrollment: {{ enrollment_status.stdout | default('Unknown') }}"
+          - "Backup: {{ backup_dir }}/{{ inventory_hostname }}"
+          - "=========================================="
+
+    - name: Fail if service or enrollment failed
+      ansible.builtin.assert:
+        that:
+          - service_status.stdout | default('') == "active"
+          - enrollment_status.stdout | default('') | trim == "ENROLLED"
+        fail_msg: >-
+          PatchMaster clean installation did not complete successfully.
+          Review the service status and recent agent logs in the preceding tasks.
