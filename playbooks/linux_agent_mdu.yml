@@ -1,7 +1,7 @@
 
 ---
 - name: Deploy or upgrade PatchMaster Linux Endpoint Agent v2.3
-  hosts: old, new
+  hosts: DPDYFHGFCOR0469
   become: true
   gather_facts: true
   serial: 25
