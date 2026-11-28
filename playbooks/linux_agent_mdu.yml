@@ -1,7 +1,7 @@
 
 ---
 - name: Deploy or Upgrade PatchMaster Linux Agent v2.3
-  hosts: old, new
+  hosts: DPDYPH1FCOR0278
   become: true
   gather_facts: true
 
@@ -13,9 +13,11 @@
     patchmaster_config: /etc/endpoint-agent/config.json
     patchmaster_state: /var/lib/endpoint-agent/state.json
     patchmaster_service: endpoint-agent
+    patchmaster_log: /var/log/endpoint-agent/agent.log
 
     patchmaster_api_host: 172.17.6.142
     patchmaster_api_port: 5000
+    patchmaster_api_url: "http://172.17.6.142:5000"
 
   tasks:
 
@@ -139,17 +141,17 @@
       ansible.builtin.set_fact:
         patchmaster_any_existing: >-
           {{
-            patchmaster_has_binary
-            or patchmaster_has_config
-            or patchmaster_has_state
-            or patchmaster_has_service
+            patchmaster_has_binary | bool
+            or patchmaster_has_config | bool
+            or patchmaster_has_state | bool
+            or patchmaster_has_service | bool
           }}
         patchmaster_existing_install: >-
           {{
-            patchmaster_has_binary
-            and patchmaster_has_config
-            and patchmaster_has_service
-            and patchmaster_has_service_file
+            patchmaster_has_binary | bool
+            and patchmaster_has_config | bool
+            and patchmaster_has_service | bool
+            and patchmaster_has_service_file | bool
           }}
 
     - name: Display installation detection
@@ -164,16 +166,16 @@
             Selected mode:
             {{
               'UPGRADE'
-              if patchmaster_existing_install
+              if patchmaster_existing_install | bool
               else 'FRESH INSTALL'
-              if not patchmaster_any_existing
+              if not (patchmaster_any_existing | bool)
               else 'INCOMPLETE INSTALLATION'
             }}
 
     - name: Stop on incomplete installation
       ansible.builtin.assert:
         that:
-          - patchmaster_existing_install or not patchmaster_any_existing
+          - patchmaster_existing_install | bool or not (patchmaster_any_existing | bool)
         fail_msg: >-
           An incomplete PatchMaster installation was detected.
           No files have been replaced. Inspect the endpoint before continuing.
@@ -188,12 +190,14 @@
           - patchmaster_api_url is defined
           - patchmaster_api_url | length > 0
           - patchmaster_bootstrap_token is defined
+          - patchmaster_bootstrap_token is string
           - patchmaster_bootstrap_token | length == 44
+          - patchmaster_bootstrap_token == patchmaster_bootstrap_token | trim
         fail_msg: >-
-          Fresh installation requires patchmaster_api_url and a
-          44-character patchmaster_bootstrap_token from AWX credentials.
+          Fresh installation requires the existing PatchConsole API URL
+          and a valid 44-character patchmaster_bootstrap_token from AWX credentials.
       no_log: true
-      when: not patchmaster_existing_install
+      when: not (patchmaster_existing_install | bool)
 
     # ----------------------------------------------------------
     # 4. CREATE STAGING DIRECTORIES
@@ -268,7 +272,7 @@
           User=root
           Group=root
           WorkingDirectory=/var/lib/endpoint-agent
-          ExecStart=/usr/local/bin/endpoint-agent
+          ExecStart=/usr/local/bin/endpoint-agent -config /etc/endpoint-agent/config.json
           Restart=always
           RestartSec=10
           KillSignal=SIGTERM
@@ -276,7 +280,7 @@
 
           [Install]
           WantedBy=multi-user.target
-      when: not patchmaster_existing_install
+      when: not (patchmaster_existing_install | bool)
 
     # ----------------------------------------------------------
     # 9. VERIFY STAGED FILES
@@ -304,7 +308,7 @@
       ansible.builtin.stat:
         path: "{{ patchmaster_stage_dir }}/deploy/endpoint-agent.service"
       register: patchmaster_staged_service
-      when: not patchmaster_existing_install
+      when: not (patchmaster_existing_install | bool)
 
     - name: Validate staged service file
       ansible.builtin.assert:
@@ -312,7 +316,7 @@
           - patchmaster_staged_service.stat.exists
           - patchmaster_staged_service.stat.size > 0
         fail_msg: "PatchMaster systemd service file is missing."
-      when: not patchmaster_existing_install
+      when: not (patchmaster_existing_install | bool)
 
     # ----------------------------------------------------------
     # 10. CHECK API CONNECTIVITY FOR FRESH INSTALL
@@ -324,7 +328,7 @@
         port: "{{ patchmaster_api_port }}"
         timeout: 15
         state: started
-      when: not patchmaster_existing_install
+      when: not (patchmaster_existing_install | bool)
 
     # ----------------------------------------------------------
     # 11. FRESH INSTALLATION
@@ -340,7 +344,7 @@
         PATCHMASTER_BOOTSTRAP_TOKEN: "{{ patchmaster_bootstrap_token }}"
       register: patchmaster_fresh_install
       no_log: true
-      when: not patchmaster_existing_install
+      when: not (patchmaster_existing_install | bool)
 
     # ----------------------------------------------------------
     # 12. UPGRADE EXISTING INSTALLATION
@@ -350,7 +354,7 @@
       ansible.builtin.systemd_service:
         name: "{{ patchmaster_service }}"
         state: stopped
-      when: patchmaster_existing_install
+      when: patchmaster_existing_install | bool
 
     - name: Back up existing agent binary
       ansible.builtin.copy:
@@ -360,7 +364,7 @@
         owner: root
         group: root
         mode: "0755"
-      when: patchmaster_existing_install
+      when: patchmaster_existing_install | bool
 
     - name: Replace existing agent binary with v2.3
       ansible.builtin.copy:
@@ -370,20 +374,20 @@
         owner: root
         group: root
         mode: "0755"
-      when: patchmaster_existing_install
+      when: patchmaster_existing_install | bool
 
     - name: Verify existing configuration is preserved
       ansible.builtin.stat:
         path: "{{ patchmaster_config }}"
       register: patchmaster_config_after_upgrade
-      when: patchmaster_existing_install
+      when: patchmaster_existing_install | bool
 
     - name: Verify existing enrollment state is preserved
       ansible.builtin.stat:
         path: "{{ patchmaster_state }}"
       register: patchmaster_state_after_upgrade
       when:
-        - patchmaster_existing_install
+        - patchmaster_existing_install | bool
         - patchmaster_state_check.stat.exists
 
     - name: Validate preserved configuration
@@ -391,7 +395,7 @@
         that:
           - patchmaster_config_after_upgrade.stat.exists
         fail_msg: "Existing agent configuration was not preserved."
-      when: patchmaster_existing_install
+      when: patchmaster_existing_install | bool
 
     - name: Validate preserved enrollment state
       ansible.builtin.assert:
@@ -399,7 +403,7 @@
           - patchmaster_state_after_upgrade.stat.exists
         fail_msg: "Existing enrollment state was not preserved."
       when:
-        - patchmaster_existing_install
+        - patchmaster_existing_install | bool
         - patchmaster_state_check.stat.exists
 
     # ----------------------------------------------------------
@@ -437,6 +441,66 @@
       until: patchmaster_active.rc == 0
 
     # ----------------------------------------------------------
+    # 15A. VERIFY FRESH ENROLLMENT
+    # ----------------------------------------------------------
+
+    - name: Wait for enrollment state file
+      ansible.builtin.stat:
+        path: "{{ patchmaster_state }}"
+      register: patchmaster_enrollment_state
+      retries: 12
+      delay: 5
+      until: patchmaster_enrollment_state.stat.exists
+      when: not (patchmaster_existing_install | bool)
+
+    - name: Validate saved endpoint enrollment token
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import json
+            with open("{{ patchmaster_state }}", "r") as f:
+                state = json.load(f)
+
+            token = state.get("token", "")
+
+            if not isinstance(token, str) or not token.strip():
+                raise SystemExit("Enrollment token missing")
+
+            print("ENROLLMENT_TOKEN_PRESENT")
+      register: patchmaster_enrollment_validation
+      changed_when: false
+      no_log: true
+      when: not (patchmaster_existing_install | bool)
+
+    - name: Verify successful enrollment in agent log
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -F
+          - "Enrolled successfully."
+          - "{{ patchmaster_log }}"
+      register: patchmaster_enrollment_log
+      changed_when: false
+      failed_when: false
+      retries: 12
+      delay: 5
+      until: patchmaster_enrollment_log.rc == 0
+      when: not (patchmaster_existing_install | bool)
+
+    - name: Validate fresh enrollment completed
+      ansible.builtin.assert:
+        that:
+          - patchmaster_enrollment_validation.rc | default(1) == 0
+          - patchmaster_enrollment_log.rc | default(1) == 0
+        success_msg: "PatchMaster endpoint enrollment verified successfully."
+        fail_msg: >-
+          Agent service started, but successful enrollment could not be verified.
+          Check the agent log and API enrollment response.
+      when: not (patchmaster_existing_install | bool)
+
+    # ----------------------------------------------------------
     # 16. GET INSTALLED VERSION
     # ----------------------------------------------------------
 
@@ -466,6 +530,17 @@
       changed_when: false
       failed_when: false
 
+    - name: Collect application log
+      ansible.builtin.command:
+        argv:
+          - tail
+          - -n
+          - "50"
+          - "{{ patchmaster_log }}"
+      register: patchmaster_application_logs
+      changed_when: false
+      failed_when: false
+
     # ----------------------------------------------------------
     # 18. FINAL REPORT
     # ----------------------------------------------------------
@@ -478,15 +553,19 @@
           - "========================================"
           - "Endpoint: {{ inventory_hostname }}"
           - "OS: {{ ansible_distribution | default('Linux') }}"
-          - "Installation mode: {{ 'UPGRADE' if patchmaster_existing_install else 'FRESH INSTALL' }}"
+          - "Installation mode: {{ 'UPGRADE' if patchmaster_existing_install | bool else 'FRESH INSTALL' }}"
           - "Target version: v2.3"
           - "Agent version: {{ patchmaster_version.stdout | default('Unavailable') }}"
           - "Service status: {{ patchmaster_active.stdout | default('Unknown') }}"
-          - "Configuration: {{ 'PRESERVED' if patchmaster_existing_install else 'CREATED' }}"
-          - "Enrollment state: {{ 'PRESERVED' if patchmaster_existing_install else 'FRESH ENROLLMENT REQUESTED' }}"
+          - "Configuration: {{ 'PRESERVED' if patchmaster_existing_install | bool else 'CREATED' }}"
+          - "Enrollment state: {{ 'PRESERVED' if patchmaster_existing_install | bool else 'VERIFIED' }}"
+          - "API URL: {{ patchmaster_api_url }}"
           - "========================================"
-          - "RECENT AGENT LOGS"
+          - "RECENT SERVICE LOGS"
           - "{{ patchmaster_logs.stdout | default('Unavailable') }}"
+          - "========================================"
+          - "RECENT APPLICATION LOGS"
+          - "{{ patchmaster_application_logs.stdout | default('Unavailable') }}"
           - "========================================"
 
     # ----------------------------------------------------------
@@ -499,11 +578,17 @@
           - patchmaster_active.rc == 0
           - patchmaster_version.rc == 0
           - >-
-            patchmaster_existing_install
+            patchmaster_existing_install | bool
             or (patchmaster_fresh_install.rc | default(1)) == 0
+          - >-
+            patchmaster_existing_install | bool
+            or (patchmaster_enrollment_validation.rc | default(1)) == 0
+          - >-
+            patchmaster_existing_install | bool
+            or (patchmaster_enrollment_log.rc | default(1)) == 0
         success_msg: >-
-          PatchMaster v2.3 deployment completed.
-          Mode: {{ 'UPGRADE' if patchmaster_existing_install else 'FRESH INSTALL' }}
+          PatchMaster v2.3 deployment and enrollment validation completed.
+          Mode: {{ 'UPGRADE' if patchmaster_existing_install | bool else 'FRESH INSTALL' }}
         fail_msg: >-
           PatchMaster deployment validation failed.
-          Review the agent service status and journal logs.
+          Review the agent service status, enrollment state, and application logs.
