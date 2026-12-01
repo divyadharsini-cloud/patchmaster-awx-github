@@ -1,7 +1,7 @@
 
 ---
 - name: Clean Install and Fresh Enroll PatchMaster Linux Agent
-  hosts: TPDYCC1FREF0517
+  hosts: DPDYPH2FBK0270, DPDYPH2FSOT0190, DPDYPH4FWAR0324
 
   become: true
   gather_facts: true
