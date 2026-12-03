@@ -15,11 +15,11 @@
     patchmaster_task_name: 'EndpointAgentV1'
 
     patchmaster_package_files:
-      - endpoint-agent-v2.3.exe
+      - endpoint-agent.exe
       - config.windows.example.json
       - install-windows.ps1
 
-    patchmaster_source_exe: 'endpoint-agent-v2.3.exe'
+    patchmaster_source_exe: 'endpoint-agent.exe'
     patchmaster_installed_exe: 'endpoint-agent.exe'
 
   tasks:
@@ -109,7 +109,7 @@
           $ErrorActionPreference = 'Stop'
 
           $stage = '{{ patchmaster_stage_dir }}'
-          $source = Join-Path $stage 'endpoint-agent-v2.3.exe'
+          $source = Join-Path $stage 'endpoint-agent.exe'
           $target = Join-Path $stage 'endpoint-agent.exe'
 
           if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
