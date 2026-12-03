@@ -1,7 +1,7 @@
 
 ---
 - name: Clean Install and Fresh Enroll PatchMaster Linux Agent
-  hosts: TTNJPHGFUN20065
+  hosts: DTNJPHGFPHY0165, DTNJPHGFSNS014, DTNJPH2FWAR013, DTNJPH2FWAR0194, DTNJPH2FWAR0144
 
   become: true
   gather_facts: true
