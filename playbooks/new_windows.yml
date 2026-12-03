@@ -1,7 +1,6 @@
-
 ---
 - name: Install PatchMaster agent on Windows endpoints
-  hosts: DPDYPHGFOPT0612
+  hosts: new
   gather_facts: false
 
   vars:
