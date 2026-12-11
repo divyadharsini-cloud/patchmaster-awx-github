@@ -1,6 +1,6 @@
 ---
 - name: Clean Install and Fresh Enroll PatchMaster Linux Agent
-  hosts: DSLMPH1FPAEINV1
+  hosts: DSLMPHGFNEUROIN
 
   become: true
   gather_facts: true
