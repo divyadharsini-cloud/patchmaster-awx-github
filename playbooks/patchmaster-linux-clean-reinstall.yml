@@ -14,7 +14,7 @@
     agent_state: "/var/lib/endpoint-agent/state.json"
     agent_service: "/etc/systemd/system/endpoint-agent.service"
 
-    source_binary: "{{ playbook_dir }}/../files/patchmaster-agent/linux-v2/endpoint-agent-v2.3-standard-linux-amd64"
+    source_binary: "{{ playbook_dir }}/../files/patchmaster-agent/linux-v2/endpoint-agent-v2.3.1-standard-linux-amd64"
 
     bootstrap_token: "{{ patchmaster_bootstrap_token | default('') }}"
 
