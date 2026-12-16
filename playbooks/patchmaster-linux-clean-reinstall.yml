@@ -1,6 +1,6 @@
 ---
 - name: Clean Install and Fresh Enroll PatchMaster Linux Agent
-  hosts: old, new
+  hosts: DMDUIPORBOT0035
 
   become: true
   gather_facts: true
@@ -12,6 +12,7 @@
     agent_config: "/etc/endpoint-agent/config.json"
     agent_env: "/etc/endpoint-agent/agent.env"
     agent_state: "/var/lib/endpoint-agent/state.json"
+    agent_log: "/var/log/endpoint-agent/agent.log"
     agent_service: "/etc/systemd/system/endpoint-agent.service"
 
     source_binary: "{{ playbook_dir }}/../files/patchmaster-agent/linux-v2/endpoint-agent-v2.3.1-standard-linux-amd64"
@@ -94,7 +95,7 @@
         - { path: "/var/log/endpoint-agent", mode: "0750" }
 
     # Install fresh binary
-    - name: Install PatchMaster v2.3.0
+    - name: Install PatchMaster v2.3.1
       ansible.builtin.copy:
         src: "{{ source_binary }}"
         dest: "{{ agent_binary }}"
@@ -111,13 +112,22 @@
         mode: "0600"
         content: |
           {
+            "agent_name": "endpoint-agent-v2",
             "api_base_url": "{{ api_url }}",
-            "poll_interval_seconds": 30,
-            "heartbeat_interval_seconds": 60,
-            "inventory_interval_seconds": 3600,
-            "token_env": "ENDPOINT_AGENT_TOKEN",
+            "allow_insecure_http": true,
+            "config_poll_seconds": 30,
+            "heartbeat_seconds": 60,
+            "inventory_seconds": 3600,
+            "http_timeout_seconds": 20,
             "bootstrap_token_env": "PATCHMASTER_BOOTSTRAP_TOKEN",
-            "state_file": "{{ agent_state }}"
+            "state_file": "{{ agent_state }}",
+            "log_file": "{{ agent_log }}",
+            "firefox_policy_path": "/etc/firefox/policies/policies.json",
+            "chrome_policy_path": "/etc/opt/chrome/policies/managed/endpoint-agent.json",
+            "local_mirror_url": "http://172.17.9.58/Ubuntu/mirror/archive.ubuntu.com/ubuntu",
+            "local_mint_url": "http://172.17.9.58/Ubuntu/mirror/packages.linuxmint.com",
+            "download_speed_limit_kb": 2000,
+            "max_stagger_minutes": 20
           }
 
     # Configure new bootstrap token
@@ -219,4 +229,5 @@
           - "Service: {{ service_status.stdout }}"
           - "Fresh enrollment: {{ enrollment_check.stdout }}"
           - "State file: {{ agent_state }}"
+          - "Log file: {{ agent_log }}"
           - "Installation: SUCCESS"
