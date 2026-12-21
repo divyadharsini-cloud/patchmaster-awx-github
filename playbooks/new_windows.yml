@@ -1,6 +1,6 @@
 ---
 - name: Install PatchMaster agent on Windows endpoints
-  hosts: DTHNMEDICAL2026, DTHNPH1FSPL0042, DTHNVCGFCON0098, DTHNPH1FU010050
+  hosts: new
   gather_facts: false
 
   vars:
