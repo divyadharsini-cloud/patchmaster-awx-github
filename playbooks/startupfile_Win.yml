@@ -1,0 +1,64 @@
+
+- name: Keep the Windows endpoint agent running
+  hosts: new
+  gather_facts: false
+
+  tasks:
+    - name: Fix the EndpointAgentV1 scheduled task and start it
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+
+          $exe = 'C:\Program Files\EndpointAgent\endpoint-agent.exe'
+          $taskName = 'EndpointAgentV1'
+
+          # Verify agent executable
+          if (-not (Test-Path $exe)) {
+              throw "Agent file missing: $exe"
+          }
+
+          # Get existing scheduled task
+          $t = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
+
+          # Configure startup and recovery triggers
+          $boot = New-ScheduledTaskTrigger -AtStartup
+
+          $repeat = New-ScheduledTaskTrigger `
+              -Once `
+              -At (Get-Date).AddMinutes(1) `
+              -RepetitionInterval (New-TimeSpan -Minutes 5)
+
+          # Update task settings
+          $t.Settings.DisallowStartIfOnBatteries = $false
+          $t.Settings.StopIfGoingOnBatteries = $false
+          $t.Settings.StartWhenAvailable = $true
+
+          # Apply triggers and settings
+          Set-ScheduledTask `
+              -TaskName $taskName `
+              -Trigger @($boot, $repeat) `
+              -Settings $t.Settings | Out-Null
+
+          # Ensure task is enabled
+          Enable-ScheduledTask -TaskName $taskName | Out-Null
+
+          # Start agent if not running
+          if (-not (Get-Process -Name 'endpoint-agent' -ErrorAction SilentlyContinue)) {
+
+              Start-ScheduledTask -TaskName $taskName
+
+              Start-Sleep -Seconds 30
+          }
+
+          # Verify agent process
+          if (-not (Get-Process -Name 'endpoint-agent' -ErrorAction SilentlyContinue)) {
+              throw 'Task was updated, but the agent is not running'
+          }
+
+          "OK: Agent is running on $env:COMPUTERNAME"
+
+      register: result
+
+    - name: Show the result
+      ansible.builtin.debug:
+        var: result.output
