@@ -1,6 +1,6 @@
 ---
 - name: Install PatchMaster agent on Windows endpoints
-  hosts: new, new-kvp, new-skn, new-tut
+  hosts: new-kvp
   gather_facts: false
 
   vars:
