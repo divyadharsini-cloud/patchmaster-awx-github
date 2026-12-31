@@ -1,6 +1,6 @@
 ---
 - name: Clean Install and Fresh Enroll PatchMaster Linux Agent
-  hosts: old, new
+  hosts: TTHNPHGFHIT0121
 
   become: true
   gather_facts: true
